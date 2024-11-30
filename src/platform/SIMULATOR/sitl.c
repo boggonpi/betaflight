@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
-
+ #include <unistd.h>
 #include <errno.h>
 #include <time.h>
 
@@ -70,22 +70,39 @@
 
 #include "dyad.h"
 #include "udplink.h"
+#include <SDL.h>
+#include "jsmn.h"
+
+void joystick_rc_update(void);
+int joystick_rc_init(void);
 
 uint32_t SystemCoreClock;
 
+typedef struct servo_packet_16 {
+    uint16_t magic;         // 18458 expected magic value
+    uint16_t frame_rate;
+    uint32_t frame_count;
+    uint16_t pwm[16];
+} servo_packet_16;
+
 static fdm_packet fdmPkt;
-static rc_packet rcPkt;
-static servo_packet pwmPkt;
+// static rc_packet rcPkt;
+static servo_packet_16 pwmPkt;
 static servo_packet_raw pwmRawPkt;
+
+jsmn_parser p;
+// jsmntok_t json_tokens[64]; /* We expect no more than 64 JSON tokens */
+
 
 static bool rc_received = false;
 static bool fdm_received = false;
 
 static struct timespec start_time;
 static double simRate = 1.0;
-static pthread_t tcpWorker, udpWorker, udpWorkerRC;
+static pthread_t tcpWorker, udpWorker, sdlWorkerRC;
 static bool workerRunning = true;
-static udpLink_t stateLink, pwmLink, pwmRawLink, rcLink;
+// static udpLink_t stateLink, pwmLink, pwmRawLink, rcLink;
+static udpLink_t pwmLink;
 static pthread_mutex_t updateLock;
 static pthread_mutex_t mainLoopLock;
 static char simulator_ip[32] = "127.0.0.1";
@@ -120,11 +137,12 @@ int lockMainPID(void)
 
 static void sendMotorUpdate(void)
 {
-    udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet));
+    //udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet_16));
 }
 
 static void updateState(const fdm_packet* pkt)
 {
+    // printf("Update state\n");
     static double last_timestamp = 0; // in seconds
     static uint64_t last_realtime = 0; // in uS
     static struct timespec last_ts; // last packet
@@ -136,7 +154,9 @@ static void updateState(const fdm_packet* pkt)
     if (realtime_now > last_realtime + 500*1e3) { // 500ms timeout
         last_timestamp = pkt->timestamp;
         last_realtime = realtime_now;
+        printf("Update state returning early\n");
         sendMotorUpdate();
+        // pthread_mutex_unlock(&updateLock);
         return;
     }
 
@@ -156,10 +176,10 @@ static void updateState(const fdm_packet* pkt)
     y = constrain(-pkt->imu_angular_velocity_rpy[1] * GYRO_SCALE * RAD2DEG, -32767, 32767);
     z = constrain(-pkt->imu_angular_velocity_rpy[2] * GYRO_SCALE * RAD2DEG, -32767, 32767);
     virtualGyroSet(virtualGyroDev, x, y, z);
-//    printf("[gyr]%lf,%lf,%lf\n", pkt->imu_angular_velocity_rpy[0], pkt->imu_angular_velocity_rpy[1], pkt->imu_angular_velocity_rpy[2]);
+    // printf("[gyr]%lf,%lf,%lf\n", pkt->imu_angular_velocity_rpy[0], pkt->imu_angular_velocity_rpy[1], pkt->imu_angular_velocity_rpy[2]);
 
     // temperature in 0.01 C = 25 deg
-    virtualBaroSet(pkt->pressure, 2500);
+    //virtualBaroSet(pkt->pressure, 2500);
 #if !defined(USE_IMU_CALC)
 #if defined(SET_IMU_FROM_EULER)
     // set from Euler
@@ -230,16 +250,70 @@ static void updateState(const fdm_packet* pkt)
 #endif
 }
 
+const char *kick = "\x1a\x48\xe9\x03\xbb\x2c\x00\x00\xe8\x03\xe8\x03\xe8\x03\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+
+
+static int parse_json(char *s, fdm_packet *fdmPkt)
+{
+    jsmntok_t json_tokens[64] = {};
+    jsmn_init(&p);
+    int r = jsmn_parse(&p, s, strlen(s), json_tokens, 64); // "s" is the char array holding the json content
+
+    fdmPkt->timestamp = strtod(&s[json_tokens[2].start], NULL);
+    fdmPkt->imu_angular_velocity_rpy[0] = strtod(&s[json_tokens[7].start], NULL);
+    fdmPkt->imu_angular_velocity_rpy[1] = strtod(&s[json_tokens[8].start], NULL);
+    fdmPkt->imu_angular_velocity_rpy[2] = strtod(&s[json_tokens[9].start], NULL);
+    fdmPkt->imu_linear_acceleration_xyz[0] = strtod(&s[json_tokens[12].start], NULL);
+    fdmPkt->imu_linear_acceleration_xyz[1] = strtod(&s[json_tokens[13].start], NULL);
+    fdmPkt->imu_linear_acceleration_xyz[2] = strtod(&s[json_tokens[14].start], NULL);
+    fdmPkt->position_xyz[0] = strtod(&s[json_tokens[17].start], NULL);
+    fdmPkt->position_xyz[1] = strtod(&s[json_tokens[18].start], NULL);
+    fdmPkt->position_xyz[2] = strtod(&s[json_tokens[19].start], NULL);
+    fdmPkt->imu_orientation_quat[0] = strtod(&s[json_tokens[22].start], NULL);
+    fdmPkt->imu_orientation_quat[1] = strtod(&s[json_tokens[23].start], NULL);
+    fdmPkt->imu_orientation_quat[2] = strtod(&s[json_tokens[24].start], NULL);
+    fdmPkt->imu_orientation_quat[3] = strtod(&s[json_tokens[25].start], NULL);
+    fdmPkt->velocity_xyz[0] = strtod(&s[json_tokens[28].start], NULL);
+    fdmPkt->velocity_xyz[1] = strtod(&s[json_tokens[29].start], NULL);
+    fdmPkt->velocity_xyz[2] = strtod(&s[json_tokens[30].start], NULL);
+    return r;
+}
+//echo -ne '\x1a\x48\xe9\x03\xbb\x2c\x00\x00\xe8\x03\xe8\x03\xe8\x03\xe8\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00' | nc -u localhost 9002
 static void* udpThread(void* data)
 {
     UNUSED(data);
     int n = 0;
 
     while (workerRunning) {
-        n = udpRecv(&stateLink, &fdmPkt, sizeof(fdm_packet), 100);
-        if (n == sizeof(fdm_packet)) {
+        char jsonpkt[512] = {0};
+        memset(jsonpkt, 0, sizeof(jsonpkt));
+        // n = udpRecv(&pwmLink, &fdmPkt, sizeof(fdm_packet), 100);
+        n = udpRecv(&pwmLink, &jsonpkt, sizeof(jsonpkt), 100);
+        UNUSED(n);
+        printf("%s\n", jsonpkt);
+        parse_json(jsonpkt, &fdmPkt);
+        printf(
+        "n=%d "
+        "timestamp=%f "
+        "imu_angular_velocity_rpy[3]=%f,%f,%f " // rad/s -> range: +/- 8192; +/- 2000 deg/se
+        "imu_linear_acceleration_xyz[3]=%f,%f,%f "    // m/s/s NED, body frame -> sim 1G = 9.80665, FC 1G = 256
+        "imu_orientation_quat[4]=%f,%f,%f,%f "     //w, x, y, z
+        "velocity_xyz[3]=%f,%f,%f "             // m/s, earth frame
+        "position_xyz[3]=%f,%f,%f\n\n ",             // meters, NED from origin
+        n,fdmPkt.timestamp,
+        fdmPkt.imu_angular_velocity_rpy[0], fdmPkt.imu_angular_velocity_rpy[1], fdmPkt.imu_angular_velocity_rpy[2],
+        fdmPkt.imu_linear_acceleration_xyz[0], fdmPkt.imu_linear_acceleration_xyz[1], fdmPkt.imu_linear_acceleration_xyz[2],
+        fdmPkt.imu_orientation_quat[0], fdmPkt.imu_orientation_quat[1], fdmPkt.imu_orientation_quat[2], fdmPkt.imu_orientation_quat[3],
+        fdmPkt.velocity_xyz[0], fdmPkt.velocity_xyz[1], fdmPkt.velocity_xyz[2],
+        fdmPkt.position_xyz[0], fdmPkt.position_xyz[1], fdmPkt.position_xyz[2]
+        );
+        // printf("received timestap%f %d\n", n);
+        // if (n == -1) {
+
+        if ((n > 400 && n < 600)) {
             if (!fdm_received) {
-                printf("[SITL] new fdm %d t:%f from %s:%d\n", n, fdmPkt.timestamp, inet_ntoa(stateLink.recv.sin_addr), stateLink.recv.sin_port);
+                // udpSend(&pwmLink, kick, 40);
+                printf("[SITL] new fdm\n");// %d t:%f from %s:%d\n", n, fdmPkt.timestamp, inet_ntoa(stateLink.recv.sin_addr), stateLink.recv.sin_port);
                 fdm_received = true;
             }
             updateState(&fdmPkt);
@@ -249,68 +323,130 @@ static void* udpThread(void* data)
     printf("udpThread end!!\n");
     return NULL;
 }
+struct Command {
+    float roll; // -1.0 to 1.0
+    float pitch; // -1.0 to 1.0
+    float yaw; // -1.0 to 1.0
+    float thrust; // 0.0 to 1.0
+    float armed; // disable outputs if false
+};
+extern struct Command command;
 
-static float readRCSITL(const rxRuntimeState_t *rxRuntimeState, uint8_t channel)
+float readRCSITL(const rxRuntimeState_t *rxRuntimeState, uint8_t channel)
 {
+    // printf("Read RC\n");
     UNUSED(rxRuntimeState);
-    return rcPkt.channels[channel];
+    switch (channel) {
+        case 0:
+            // return 1500.0f
+            return command.roll;
+        case 1:
+            // return 1500.0f
+            return command.pitch;
+        case 2:
+            // return 1600.0f
+            return command.thrust;
+        case 3:
+            // return 1500.0f
+            return command.yaw;
+        case 4:
+            return command.armed;
+                // return 1600.0f;
+            // else
+            //     return 1000.0f;
+        default:
+            return 0;
+    }
 }
 
-static uint8_t rxRCFrameStatus(rxRuntimeState_t *rxRuntimeState)
+uint8_t rxRCFrameStatus(rxRuntimeState_t *rxRuntimeState)
 {
+    // printf("Read RC frame status\n");
     UNUSED(rxRuntimeState);
     return RX_FRAME_COMPLETE;
 }
 
-static void *udpRCThread(void *data)
+// static void *udpRCThread(void *data)
+// {
+//     UNUSED(data);
+//     int n = 0;
+
+//     while (workerRunning) {
+//         n = udpRecv(&rcLink, &rcPkt, sizeof(rc_packet), 100);
+//         if (n == sizeof(rc_packet)) {
+//             if (!rc_received) {
+//                 printf("[SITL] new rc %d: t:%f AETR: %d %d %d %d AUX1-4: %d %d %d %d\n", n, rcPkt.timestamp,
+//                     rcPkt.channels[0], rcPkt.channels[1],rcPkt.channels[2],rcPkt.channels[3],
+//                     rcPkt.channels[4], rcPkt.channels[5],rcPkt.channels[6],rcPkt.channels[7]);
+
+//                 rxRuntimeState.channelCount = SIMULATOR_MAX_RC_CHANNELS;
+//                 rxRuntimeState.rcReadRawFn = readRCSITL;
+//                 rxRuntimeState.rcFrameStatusFn = rxRCFrameStatus;
+
+//                 rxRuntimeState.rxProvider = RX_PROVIDER_UDP;
+//                 rc_received = true;
+//             }
+//         }
+//     }
+
+//     printf("udpRCThread end!!\n");
+//     return NULL;
+// }
+
+static void *sdlRCThread(void *data)
 {
     UNUSED(data);
-    int n = 0;
+    // int n = 0;
 
     while (workerRunning) {
-        n = udpRecv(&rcLink, &rcPkt, sizeof(rc_packet), 100);
-        if (n == sizeof(rc_packet)) {
-            if (!rc_received) {
-                printf("[SITL] new rc %d: t:%f AETR: %d %d %d %d AUX1-4: %d %d %d %d\n", n, rcPkt.timestamp,
-                    rcPkt.channels[0], rcPkt.channels[1],rcPkt.channels[2],rcPkt.channels[3],
-                    rcPkt.channels[4], rcPkt.channels[5],rcPkt.channels[6],rcPkt.channels[7]);
+        // n = udpRecv(&rcLink, &rcPkt, sizeof(rc_packet), 100);
+        joystick_rc_update();
+        // printf("rc: roll/pitch/throttle/yaw/arm=%f %f %f %f %f!!\n", (double)command.roll, (double)command.pitch, (double)command.thrust, (double)command.yaw, (double)command.armed);
+        // sleep(1);
+        if (!rc_received) {
 
-                rxRuntimeState.channelCount = SIMULATOR_MAX_RC_CHANNELS;
-                rxRuntimeState.rcReadRawFn = readRCSITL;
-                rxRuntimeState.rcFrameStatusFn = rxRCFrameStatus;
 
-                rxRuntimeState.rxProvider = RX_PROVIDER_UDP;
-                rc_received = true;
-            }
+            // printf("[SITL] new rc %d: t:%f AETR: %d %d %d %d AUX1-4: %d %d %d %d\n", n, rcPkt.timestamp,
+            //     rcPkt.channels[0], rcPkt.channels[1],rcPkt.channels[2],rcPkt.channels[3],
+            //     rcPkt.channels[4], rcPkt.channels[5],rcPkt.channels[6],rcPkt.channels[7]);
+
+            rxRuntimeState.channelCount = SIMULATOR_MAX_RC_CHANNELS;
+            rxRuntimeState.rcReadRawFn = readRCSITL;
+            rxRuntimeState.rcFrameStatusFn = rxRCFrameStatus;
+
+            rxRuntimeState.rxProvider = RX_PROVIDER_UDP;
+            rc_received = true;
         }
+        // printf("sdlRCThread going3!!\n");
+
     }
 
-    printf("udpRCThread end!!\n");
+    printf("sdlRCThread end!!\n");
     return NULL;
 }
 
-static void* tcpThread(void* data)
-{
-    UNUSED(data);
+// static void* tcpThread(void* data)
+// {
+//     UNUSED(data);
 
-    dyad_init();
-    dyad_setTickInterval(0.2f);
-    dyad_setUpdateTimeout(0.01f);
+//     dyad_init();
+//     dyad_setTickInterval(0.2f);
+//     dyad_setUpdateTimeout(0.01f);
 
-    while (workerRunning) {
-        dyad_update();
-    }
+//     while (workerRunning) {
+//         dyad_update();
+//     }
 
-    dyad_shutdown();
-    printf("tcpThread end!!\n");
-    return NULL;
-}
+//     dyad_shutdown();
+//     printf("tcpThread end!!\n");
+//     return NULL;
+// }
 
 // system
 void systemInit(void)
 {
-    int ret;
-
+    int ret = 0;
+    joystick_rc_init();
     clock_gettime(CLOCK_MONOTONIC, &start_time);
     printf("[system]Init...\n");
 
@@ -326,35 +462,42 @@ void systemInit(void)
         exit(1);
     }
 
-    ret = pthread_create(&tcpWorker, NULL, tcpThread, NULL);
-    if (ret != 0) {
-        printf("Create tcpWorker error!\n");
-        exit(1);
-    }
+    // ret = pthread_create(&tcpWorker, NULL, tcpThread, NULL);
+    // if (ret != 0) {
+    //     printf("Create tcpWorker error!\n");
+    //     exit(1);
+    // }
 
     ret = udpInit(&pwmLink, simulator_ip, PORT_PWM, false);
     printf("[SITL] init PwmOut UDP link to gazebo %s:%d...%d\n", simulator_ip, PORT_PWM, ret);
 
-    ret = udpInit(&pwmRawLink, simulator_ip, PORT_PWM_RAW, false);
-    printf("[SITL] init PwmOut UDP link to RF9 %s:%d...%d\n", simulator_ip, PORT_PWM_RAW, ret);
+    // ret = udpInit(&pwmRawLink, simulator_ip, PORT_PWM_RAW, false);
+    // printf("[SITL] init PwmOut UDP link to RF9 %s:%d...%d\n", simulator_ip, PORT_PWM_RAW, ret);
 
-    ret = udpInit(&stateLink, NULL, PORT_STATE, true);
-    printf("[SITL] start UDP server @%d...%d\n", PORT_STATE, ret);
+    // ret = udpInit(&stateLink, NULL, PORT_STATE, true);
+    // printf("[SITL] start UDP server @%d...%d\n", PORT_STATE, ret);
 
-    ret = udpInit(&rcLink, NULL, PORT_RC, true);
-    printf("[SITL] start UDP server for RC input @%d...%d\n", PORT_RC, ret);
+    // ret = udpInit(&rcLink, NULL, PORT_RC, true);
+    // printf("[SITL] start UDP server for RC input @%d...%d\n", PORT_RC, ret);
 
     ret = pthread_create(&udpWorker, NULL, udpThread, NULL);
     if (ret != 0) {
         printf("Create udpWorker error!\n");
         exit(1);
     }
-
-    ret = pthread_create(&udpWorkerRC, NULL, udpRCThread, NULL);
+    // printf("%p\n", udpThread);
+    // printf("%p\n", sdlRCThread);
+    printf("%p", udpThread);
+    printf("%p", sdlRCThread);
+    printf("%p", &udpWorker);
+    printf("%p", &tcpWorker);
+    printf("%p", &sdlWorkerRC);
+    ret = pthread_create(&sdlWorkerRC, NULL, sdlRCThread, NULL);
     if (ret != 0) {
         printf("Create udpRCThread error!\n");
         exit(1);
     }
+    virtualBaroSet(101325, 2500);
 }
 
 void systemReset(void)
@@ -363,6 +506,7 @@ void systemReset(void)
     workerRunning = false;
     pthread_join(tcpWorker, NULL);
     pthread_join(udpWorker, NULL);
+    pthread_join(sdlWorkerRC, NULL);
     exit(0);
 }
 void systemResetToBootloader(bootloaderRequestType_e requestType)
@@ -373,6 +517,7 @@ void systemResetToBootloader(bootloaderRequestType_e requestType)
     workerRunning = false;
     pthread_join(tcpWorker, NULL);
     pthread_join(udpWorker, NULL);
+    pthread_join(sdlWorkerRC, NULL);
     exit(0);
 }
 
@@ -528,6 +673,10 @@ int timeval_sub(struct timespec *result, struct timespec *x, struct timespec *y)
 }
 
 // PWM part
+<<<<<<< HEAD
+=======
+pwmOutputPort_t motors[];
+>>>>>>> 8311a5b44 (Implement SDL joystick.)
 static pwmOutputPort_t servos[MAX_SUPPORTED_SERVOS];
 
 // real value to send
@@ -598,17 +747,37 @@ static void pwmCompleteMotorUpdate(void)
     if (featureIsEnabled(FEATURE_3D)) {
         outScale = 500.0;
     }
+    UNUSED(outScale);
 
-    pwmPkt.motor_speed[3] = motorsPwm[0] / outScale;
-    pwmPkt.motor_speed[0] = motorsPwm[1] / outScale;
-    pwmPkt.motor_speed[1] = motorsPwm[2] / outScale;
-    pwmPkt.motor_speed[2] = motorsPwm[3] / outScale;
+    static uint32_t framec = 1;
+    pwmPkt.magic = 18458;         // 18458 expected magic value
+    pwmPkt.frame_rate = 1;
+
+    pwmPkt.pwm[3] = motorsPwm[0];
+    pwmPkt.pwm[0] = motorsPwm[1];
+    pwmPkt.pwm[1] = motorsPwm[2];
+    pwmPkt.pwm[2] = motorsPwm[3];
+    // pwmPkt.pwm[0] = 1800;
+    // pwmPkt.pwm[1] = 1800;
+    // pwmPkt.pwm[2] = 1800;
+    // pwmPkt.pwm[3] = 1800;
+    // pwmPkt.motor_speed[3] = motorsPwm[0] / outScale;
+    // pwmPkt.motor_speed[0] = motorsPwm[1] / outScale;
+    // pwmPkt.motor_speed[1] = motorsPwm[2] / outScale;
+    // pwmPkt.motor_speed[2] = motorsPwm[3] / outScale;
 
     // get one "fdm_packet" can only send one "servo_packet"!!
-    if (pthread_mutex_trylock(&updateLock) != 0) return;
-    udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet));
+    if (pthread_mutex_trylock(&updateLock) != 0)
+    {
+        // printf("no lock!! Motor update complete\n");
+        return;
+    }
+    pwmPkt.frame_count = framec++;
+    udpSend(&pwmLink, &pwmPkt, sizeof(servo_packet_16));
+    // printf("Motor update complete frame_count:%u motors:%u/%u/%u/%u\n", pwmPkt.frame_count, pwmPkt.pwm[0], pwmPkt.pwm[1], pwmPkt.pwm[2],pwmPkt.pwm[3]);
+
 //    printf("[pwm]%u:%u,%u,%u,%u\n", idlePulse, motorsPwm[0], motorsPwm[1], motorsPwm[2], motorsPwm[3]);
-    udpSend(&pwmRawLink, &pwmRawPkt, sizeof(servo_packet_raw));
+    // udpSend(&pwmRawLink, &pwmRawPkt, sizeof(servo_packet_raw));
 }
 
 void pwmWriteServo(uint8_t index, float value)
@@ -641,6 +810,7 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorConfig,
 {
     UNUSED(motorConfig);
 
+<<<<<<< HEAD
     if (!device) {
         return false;
     }
@@ -650,8 +820,14 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorConfig,
     
     printf("Initialized motor count %d\n", pwmMotorCount);
     pwmRawPkt.motorCount = pwmMotorCount;
+=======
+    printf("Initialized motor count %d\n", motorCount);
 
-    idlePulse = _idlePulse;
+    pwmRawPkt.motorCount = motorCount;
+>>>>>>> 8311a5b44 (Implement SDL joystick.)
+
+    UNUSED(_idlePulse);
+    // idlePulse = _idlePulse;
 
     for (int motorIndex = 0; motorIndex < MAX_SUPPORTED_MOTORS && motorIndex < pwmMotorCount; motorIndex++) {
         pwmMotors[motorIndex].enabled = true;

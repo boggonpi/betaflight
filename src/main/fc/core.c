@@ -465,6 +465,7 @@ void updateArmingStatus(void)
         }
 
         warningLedUpdate();
+        //unsetArmingDisabled(0xffffffff);
     }
 }
 
@@ -1035,7 +1036,7 @@ void processRxModes(timeUs_t currentTimeUs)
 
 #ifdef USE_ALTITUDE_HOLD
     // only if armed; can coexist with position hold
-    if (ARMING_FLAG(ARMED) 
+    if (ARMING_FLAG(ARMED)
         // and not in GPS_RESCUE_MODE, to give it priority over Altitude Hold
         && !FLIGHT_MODE(GPS_RESCUE_MODE)
         // and either the alt_hold switch is activated, or are in failsafe landing mode
@@ -1056,7 +1057,7 @@ void processRxModes(timeUs_t currentTimeUs)
 
 #ifdef USE_POSITION_HOLD
     // only if armed; can coexist with altitude hold
-    if (ARMING_FLAG(ARMED) 
+    if (ARMING_FLAG(ARMED)
         // and not in GPS_RESCUE_MODE, to give it priority over Position Hold
         && !FLIGHT_MODE(GPS_RESCUE_MODE)
         // and either the alt_hold switch is activated, or are in failsafe landing mode

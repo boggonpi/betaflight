@@ -4,11 +4,14 @@ INCLUDE_DIRS := \
         $(TARGET_PLATFORM_DIR) \
         $(TARGET_PLATFORM_DIR)/include \
         $(LIB_MAIN_DIR)/dyad
+        $(LIB_MAIN_DIR)/dyad \
+        /usr/include/SDL2
 
 MCU_COMMON_SRC  := \
         $(LIB_MAIN_DIR)/dyad/dyad.c \
         SIMULATOR/sitl.c \
-        SIMULATOR/udplink.c
+        SIMULATOR/udplink.c \
+        SIMULATOR/sdl.c
 
 #Flags
 ARCH_FLAGS      =
@@ -35,6 +38,7 @@ LIBS        = -lm -lpthread -lc -lrt
 # overriden on Apple silicon macosx
 LD_FLAGS    := \
             $(LIBS) \
+            -lSDL2 \
             $(ARCH_FLAGS) \
             $(LTO_FLAGS) \
             $(DEBUG_FLAGS) \

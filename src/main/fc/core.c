@@ -482,6 +482,7 @@ if (crashFlipModeActive) {
         }
 
         warningLedUpdate();
+        unsetArmingDisabled(0xffffffff);
     }
 }
 

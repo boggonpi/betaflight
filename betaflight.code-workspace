@@ -1,0 +1,23 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "src/config"
+		}
+	],
+	"settings": {
+		"makefile.configureOnOpen": false,
+		"ros.distro": "jazzy",
+		"files.associations": {
+			"*.m": "matlab",
+			"motor.h": "c",
+			"hash_map": "c",
+			"chrono": "c",
+			"format": "c",
+			"config.h": "c",
+			"platform.h": "c"
+		}
+	}
+}

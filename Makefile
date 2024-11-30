@@ -303,6 +303,7 @@ TEMPORARY_FLAGS :=
 
 EXTRA_WARNING_FLAGS := -Wold-style-definition
 
+#   -C -save-temps
 CFLAGS     += $(ARCH_FLAGS) \
               $(addprefix -D,$(OPTIONS)) \
               $(addprefix -I,$(INCLUDE_DIRS)) \

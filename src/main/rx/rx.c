@@ -171,27 +171,27 @@ void resetAllRxChannelRangeConfigurations(rxChannelRangeConfig_t *rxChannelRange
     }
 }
 
-// static float nullReadRawRC(const rxRuntimeState_t *rxRuntimeState, uint8_t channel)
-// {
-//     UNUSED(rxRuntimeState);
-//     UNUSED(channel);
+static float nullReadRawRC(const rxRuntimeState_t *rxRuntimeState, uint8_t channel)
+{
+    UNUSED(rxRuntimeState);
+    UNUSED(channel);
 
-//     return PPM_RCVR_TIMEOUT;
-// }
+    return PPM_RCVR_TIMEOUT;
+}
 
-// static uint8_t nullFrameStatus(rxRuntimeState_t *rxRuntimeState)
-// {
-//     UNUSED(rxRuntimeState);
+static uint8_t nullFrameStatus(rxRuntimeState_t *rxRuntimeState)
+{
+    UNUSED(rxRuntimeState);
 
-//     return RX_FRAME_PENDING;
-// }
+    return RX_FRAME_PENDING;
+}
 
-// static bool nullProcessFrame(const rxRuntimeState_t *rxRuntimeState)
-// {
-//     UNUSED(rxRuntimeState);
+static bool nullProcessFrame(const rxRuntimeState_t *rxRuntimeState)
+{
+    UNUSED(rxRuntimeState);
 
-//     return true;
-// }
+    return true;
+}
 
 STATIC_UNIT_TESTED bool isPulseValid(uint16_t pulseDuration)
 {
@@ -291,15 +291,15 @@ void rxInit(void)
         rxRuntimeState.rxProvider = RX_PROVIDER_NONE;
     }
     rxRuntimeState.serialrxProvider = rxConfig()->serialrx_provider;
-    // rxRuntimeState.rcReadRawFn = nullReadRawRC;
-    // rxRuntimeState.rcFrameStatusFn = nullFrameStatus;
-    // rxRuntimeState.rcProcessFrameFn = nullProcessFrame;
+    rxRuntimeState.rcReadRawFn = nullReadRawRC;
+    rxRuntimeState.rcFrameStatusFn = nullFrameStatus;
+    rxRuntimeState.rcProcessFrameFn = nullProcessFrame;
     rxRuntimeState.lastRcFrameTimeUs = 0;              // zero when driver does not provide timing info
     rcSampleIndex = 0;
 
     uint32_t now = millis();
     for (int i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
-          rcData[i] = rxConfig()->midrc;
+        rcData[i] = rxConfig()->midrc;
         validRxSignalTimeout[i] = now + MAX_INVALID_PULSE_TIME_MS;
     }
 

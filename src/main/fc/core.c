@@ -465,7 +465,7 @@ void updateArmingStatus(void)
         }
 
         warningLedUpdate();
-        //unsetArmingDisabled(0xffffffff);
+        unsetArmingDisabled(0xffffffff);
     }
 }
 

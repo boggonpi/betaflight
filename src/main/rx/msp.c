@@ -60,17 +60,17 @@ void rxMspFrameReceive(const uint16_t *frame, int channelCount)
     rxMspOverrideFrameDone = true;
 }
 
-// static uint8_t rxMspFrameStatus(rxRuntimeState_t *rxRuntimeState)
-// {
-//     UNUSED(rxRuntimeState);
+static uint8_t rxMspFrameStatus(rxRuntimeState_t *rxRuntimeState)
+{
+    UNUSED(rxRuntimeState);
 
-//     if (!rxMspFrameDone) {
-//         return RX_FRAME_PENDING;
-//     }
+    if (!rxMspFrameDone) {
+        return RX_FRAME_PENDING;
+    }
 
-//     rxMspFrameDone = false;
-//     return RX_FRAME_COMPLETE;
-// }
+    rxMspFrameDone = false;
+    return RX_FRAME_COMPLETE;
+}
 
 #if defined(USE_RX_MSP_OVERRIDE)
 uint8_t rxMspOverrideFrameStatus(void)
@@ -84,15 +84,12 @@ uint8_t rxMspOverrideFrameStatus(void)
 }
 #endif
 
-float readRCSITL(const rxRuntimeState_t *rxRuntimeState, uint8_t channel);
-uint8_t rxRCFrameStatus(rxRuntimeState_t *rxRuntimeState);
-
 void rxMspInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
 {
     UNUSED(rxConfig);
 
     rxRuntimeState->channelCount = MAX_SUPPORTED_RC_CHANNEL_COUNT;
-    rxRuntimeState->rcReadRawFn = readRCSITL;
-    rxRuntimeState->rcFrameStatusFn = rxRCFrameStatus;
+    rxRuntimeState->rcReadRawFn = rxMspReadRawRC;
+    rxRuntimeState->rcFrameStatusFn = rxMspFrameStatus;
 }
 #endif

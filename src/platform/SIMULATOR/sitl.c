@@ -403,7 +403,7 @@ static void *sdlRCThread(void *data)
         joystick_rc_update();
         // printf("rc: roll/pitch/throttle/yaw/arm=%f %f %f %f %f!!\n", (double)command.roll, (double)command.pitch, (double)command.thrust, (double)command.yaw, (double)command.armed);
         // sleep(1);
-        if (!rc_received) {
+        // if (!rc_received) {
 
 
             // printf("[SITL] new rc %d: t:%f AETR: %d %d %d %d AUX1-4: %d %d %d %d\n", n, rcPkt.timestamp,
@@ -416,7 +416,7 @@ static void *sdlRCThread(void *data)
 
             rxRuntimeState.rxProvider = RX_PROVIDER_UDP;
             rc_received = true;
-        }
+        // }
         // printf("sdlRCThread going3!!\n");
 
     }
